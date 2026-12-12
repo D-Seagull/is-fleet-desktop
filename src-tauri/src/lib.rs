@@ -201,6 +201,19 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running IS Fleet desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building IS Fleet desktop")
+        .run(on_run_event);
 }
+
+/// macOS: the close button only hides the window, and the usual way back
+/// there is a click on the Dock icon, not the menu-bar icon.
+#[cfg(target_os = "macos")]
+fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
+    if let tauri::RunEvent::Reopen { .. } = event {
+        show_main(app);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn on_run_event(_app: &tauri::AppHandle, _event: tauri::RunEvent) {}
