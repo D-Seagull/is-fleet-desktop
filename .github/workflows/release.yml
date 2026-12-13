@@ -1,5 +1,6 @@
-# Builds + signs the Windows installer and publishes a GitHub Release with
-# latest.json, which installed apps poll for updates. Two ways to start it:
+# Builds + signs the Windows installer and the macOS app (universal: Apple
+# Silicon + Intel) and publishes them in one GitHub Release with latest.json,
+# which installed apps poll for updates. Two ways to start it:
 #   - Actions → Release → Run workflow (on main): tag is taken from
 #     "version" in package.json (tauri.conf.json points there) and created
 #     automatically. Bump with: npm version <x.y.z> --no-git-tag-version
@@ -13,7 +14,19 @@ on:
 
 jobs:
   release:
-    runs-on: windows-latest
+    strategy:
+      # One at a time, Windows first: each job merges its platforms into the
+      # release's latest.json, and two jobs finishing together could drop the
+      # other's entries (= no updates for that OS). Windows also creates the
+      # release, so it must go first.
+      max-parallel: 1
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ''
+          - platform: macos-latest
+            args: '--target universal-apple-darwin'
+    runs-on: ${{ matrix.platform }}
     permissions:
       contents: write
     steps:
@@ -30,8 +43,9 @@ jobs:
           fi
 
       # Manual run with a version that was already released = forgot the bump.
+      # Windows only: by the time macOS runs, Windows has created the tag.
       - name: Check version was bumped
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Windows'
         shell: bash
         run: |
           VERSION=$(node -p "require('./package.json').version")
@@ -46,6 +60,9 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          # A universal macOS app is built for both CPU types, then joined.
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: swatinem/rust-cache@v2
         with:
@@ -67,11 +84,13 @@ jobs:
           # Must not be a draft: the updater reads releases/latest, which skips drafts.
           releaseDraft: false
           prerelease: false
+          args: ${{ matrix.args }}
 
       # The website's "Download for Windows" button points at
       # releases/latest/download/IS-Fleet-Setup.exe: the same installer under a name that
       # doesn't change between versions, so the link always serves the newest one.
       - name: Upload IS-Fleet-Setup.exe
+        if: runner.os == 'Windows'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -80,3 +99,15 @@ jobs:
           SETUP=$(ls src-tauri/target/release/bundle/nsis/*_x64-setup.exe)
           cp "$SETUP" IS-Fleet-Setup.exe
           gh release upload "v$VERSION" IS-Fleet-Setup.exe --clobber
+
+      # Same idea for a future "Download for Mac" button: releases/latest/download/IS-Fleet.dmg.
+      - name: Upload IS-Fleet.dmg
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          DMG=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          cp "$DMG" IS-Fleet.dmg
+          gh release upload "v$VERSION" IS-Fleet.dmg --clobber

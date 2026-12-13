@@ -186,5 +186,11 @@ fn reveal_in_explorer(path: &Path) {
         .spawn();
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn reveal_in_explorer(path: &Path) {
+    // Finder window with the file selected.
+    let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn reveal_in_explorer(_path: &Path) {}
